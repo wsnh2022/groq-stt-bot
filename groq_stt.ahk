@@ -1936,7 +1936,10 @@ SetWinIcon(g) {
 }
 
 OpenSettingsGui(*) {
+    static opening := false
     global settingsGui, cfg, envPath, hotkeyLabel, TextColors, Exempt, ThemedGuis
+    if (opening)
+        return
     if (IsObject(settingsGui) && DllCall("IsWindow", "ptr", settingsGui.Hwnd)) {
         try {
             settingsGui.Show()
@@ -1951,6 +1954,8 @@ OpenSettingsGui(*) {
         }
         return
     }
+    opening := true
+    try {
 
     th := GetThemeColors()
     localText := []
@@ -1965,6 +1970,7 @@ OpenSettingsGui(*) {
     }
 
     g := Gui("-MaximizeBox", "Groq STT — Settings")
+    settingsGui := g
     g.SetFont("s10", "Segoe UI")
 
     ; ---- Header ----
@@ -2333,7 +2339,6 @@ OpenSettingsGui(*) {
     }
     btnLocToggle.OnEvent("Click", OnToggleLocalClick)
     localUiRefreshCb := RefreshLocalUi
-    RefreshLocalUi()
     groups.Push(GrabNewControls(g, seen))
 
     ; ---- Tab switching ----
@@ -2560,6 +2565,9 @@ OpenSettingsGui(*) {
     ApplyGuiTheme(g, th)
     SelectTab(1)
     g.Show("w620 h640 Center")
+    } finally {
+        opening := false
+    }
 }
 
 CleanupOnExit(*) {
