@@ -1556,6 +1556,7 @@ PasteText(text) {
 ; ---------------------------------------------------------------------
 SetupTray() {
     global historyMenu, hotkeyLabel, cfg, wakePaused, localWhisperPid, quotaMenu
+    ApplyMenuTheme()
     A_TrayMenu.Delete()
     startLabel := "Start / Stop Recording (" hotkeyLabel ")"
     A_TrayMenu.Add(startLabel, ToggleRecording)
@@ -1793,6 +1794,25 @@ ThemeCtlColor(wParam, lParam, msg, hwnd) {
     DllCall("SetTextColor", "ptr", wParam, "uint", special ? TextColors[lParam] : th.fgB)
     DllCall("SetBkColor", "ptr", wParam, "uint", isEdit ? th.ctlB : th.bgB)
     return isEdit ? th.brCtl : th.brBg
+}
+
+ApplyMenuTheme() {
+    try {
+        hUx := DllCall("GetModuleHandleW", "str", "uxtheme.dll", "ptr")
+        if !hUx
+            hUx := DllCall("LoadLibraryW", "str", "uxtheme.dll", "ptr")
+        if !hUx
+            return
+        ; Undocumented Win10 1903+/Win11 uxtheme ordinals:
+        ; #135 SetPreferredAppMode (1=AllowDark, 2=ForceDark, 3=ForceLight), #136 FlushMenuThemes
+        mode := IsDarkTheme() ? 2 : 3
+        pSetMode := DllCall("GetProcAddress", "ptr", hUx, "ptr", 135, "ptr")
+        pFlush := DllCall("GetProcAddress", "ptr", hUx, "ptr", 136, "ptr")
+        if pSetMode
+            DllCall(pSetMode, "int", mode, "int")
+        if pFlush
+            DllCall(pFlush)
+    }
 }
 
 ApplyGuiTheme(g, th) {
