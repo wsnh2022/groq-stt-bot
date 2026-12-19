@@ -46,7 +46,7 @@ InitFirstRunFiles(cfgPath, envFile) {
             . "Channels=1`r`n"
             . "SilencePeakThreshold=100`r`n`r`n"
             . "[WakeWord]`r`n"
-            . "Enabled=0`r`n"
+            . "Enabled=1`r`n"
             . "Phrase=start typing`r`n"
             . "SilenceStopMs=1500`r`n"
             . "MaxRecordSec=30`r`n"
@@ -109,7 +109,7 @@ cfg := {
     sampleRate: Max(8000, SafeInt(IniRead(configPath, "Audio", "SampleRate", "16000"), 16000)),
     bitsPerSample: SafeInt(IniRead(configPath, "Audio", "BitsPerSample", "16"), 16),
     channels: Max(1, Min(2, SafeInt(IniRead(configPath, "Audio", "Channels", "1"), 1))),
-    wakeWordEnabled: SafeInt(IniRead(configPath, "WakeWord", "Enabled", "0"), 0),
+    wakeWordEnabled: SafeInt(IniRead(configPath, "WakeWord", "Enabled", "1"), 1),
     wakeWordPhrase: Trim(IniRead(configPath, "WakeWord", "Phrase", "start typing")),
     wakeWordSilenceStopMs: Max(500, Min(10000, SafeInt(IniRead(configPath, "WakeWord", "SilenceStopMs", "1500"), 1500))),
     wakeWordMaxRecordSec: Max(5, Min(120, SafeInt(IniRead(configPath, "WakeWord", "MaxRecordSec", "30"), 30))),
@@ -1877,14 +1877,19 @@ SetWinIcon(g) {
 
 OpenSettingsGui(*) {
     global settingsGui, cfg, envPath, hotkeyLabel, TextColors, Exempt, ThemedGuis
-    if (IsObject(settingsGui)) {
+    if (IsObject(settingsGui) && DllCall("IsWindow", "ptr", settingsGui.Hwnd)) {
         try {
-            if WinExist("ahk_id " settingsGui.Hwnd) {
-                settingsGui.Show()
-                WinActivate(settingsGui.Hwnd)
-                return
-            }
+            settingsGui.Show()
+            WinActivate("ahk_id " settingsGui.Hwnd)
         }
+        return
+    }
+    if (existing := WinExist("Groq STT — Settings")) {
+        try {
+            WinRestore("ahk_id " existing)
+            WinActivate("ahk_id " existing)
+        }
+        return
     }
 
     th := GetThemeColors()
