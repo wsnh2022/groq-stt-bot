@@ -1691,6 +1691,57 @@ FormatHotkey(hk) {
     return mods k
 }
 
+ShowInfoPopup(title, body) {
+    static infoGui := 0
+    global ThemedGuis, TextColors, Exempt, settingsGui
+    if (IsObject(infoGui) && DllCall("IsWindow", "ptr", infoGui.Hwnd)) {
+        try infoGui.Destroy()
+        infoGui := 0
+    }
+    th := GetThemeColors()
+    localText := []
+    localExempt := []
+    ownerOpt := (IsObject(settingsGui) && DllCall("IsWindow", "ptr", settingsGui.Hwnd)) ? ("+Owner" settingsGui.Hwnd) : ""
+    g := Gui("+AlwaysOnTop -MaximizeBox -MinimizeBox +ToolWindow " ownerOpt, title)
+    g.SetFont("s10 bold", "Segoe UI")
+    lblT := g.Add("Text", "x20 y16 w360", title)
+    TextColors[lblT.Hwnd] := th.dark ? th.accentB : ToBGR("166534")
+    localText.Push(lblT.Hwnd)
+
+    g.SetFont("s9 norm", "Segoe UI")
+    lblB := g.Add("Text", "x20 y46 w360", body)
+    TextColors[lblB.Hwnd] := th.fgB
+    localText.Push(lblB.Hwnd)
+
+    btnOk := g.Add("Text", "x290 y+18 w90 h30 Center +0x200 +0x100 Background" th.accent, "Got it")
+    btnOk.SetFont("s9 c" th.accentText " bold")
+    Exempt[btnOk.Hwnd] := true
+    localExempt.Push(btnOk.Hwnd)
+
+    CloseInfo(*) {
+        if IsObject(infoGui) {
+            hw := infoGui.Hwnd
+            if ThemedGuis.Has(hw)
+                ThemedGuis.Delete(hw)
+            for h in localText
+                if TextColors.Has(h)
+                    TextColors.Delete(h)
+            for h in localExempt
+                if Exempt.Has(h)
+                    Exempt.Delete(h)
+            try infoGui.Destroy()
+            infoGui := 0
+        }
+    }
+
+    btnOk.OnEvent("Click", CloseInfo)
+    g.OnEvent("Close", CloseInfo)
+    g.OnEvent("Escape", CloseInfo)
+    infoGui := g
+    ApplyGuiTheme(g, th)
+    g.Show("w400 AutoSize Center")
+}
+
 OpenConfig(*) {
     global configPath
     if !FileExist(configPath) && FileExist(A_ScriptDir "\config.ini.example")
@@ -2121,28 +2172,68 @@ OpenSettingsGui(*) {
     cbWakeEn := g.Add("Checkbox", "x22 y388 w576 Checked" (cfg.wakeWordEnabled ? 1 : 0),
         "Enable wake word via Windows SAPI (opt-in; F9 / hotkey unchanged)")
     g.SetFont("s9 norm")
-    lblWkP := g.Add("Text", "x22 y414 w156", "Wake phrase")
+    lblWkP := g.Add("Text", "x22 y414 w78", "Wake phrase")
     TrackColor(lblWkP, th.dimB)
-    lblWkSil := g.Add("Text", "x190 y414 w98", "Silence (ms)")
+    btnWkPInfo := g.Add("Text", "x102 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    btnWkPInfo.SetFont("s8 bold c" th.tabFg)
+    TrackExempt(btnWkPInfo)
+    btnWkPInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Wake Phrase",
+        "The spoken phrase that starts hands-free recording via Windows SAPI (100% offline, zero Groq quota used while idle).`n`n"
+        . "• Default: start typing`n"
+        . "• Tip: Pick a 2-word phrase you don't say often in normal conversation."
+    ))
+
+    lblWkSil := g.Add("Text", "x190 y414 w74", "Silence (ms)")
     TrackColor(lblWkSil, th.dimB)
+    btnSilInfo := g.Add("Text", "x266 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    btnSilInfo.SetFont("s8 bold c" th.tabFg)
+    TrackExempt(btnSilInfo)
+    btnSilInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Silence (ms) — Auto-Stop Delay",
+        "How long to wait after you stop speaking before automatically ending the clip and transcribing (500–10000 ms).`n`n"
+        . "• 1500 ms (1.5 s): Fast stop for short replies.`n"
+        . "• 2000–2500 ms: Safer if you pause briefly to think."
+    ))
+
     lblWkMax := g.Add("Text", "x298 y414 w64", "Max (sec)")
     TrackColor(lblWkMax, th.dimB)
     btnMaxInfo := g.Add("Text", "x364 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
     btnMaxInfo.SetFont("s8 bold c" th.tabFg)
     TrackExempt(btnMaxInfo)
-    btnMaxInfo.OnEvent("Click", (*) => MsgBox(
-        "Sets the maximum length of a single voice-triggered recording (5–120 seconds).`n`n"
-        . "If background noise (TV, traffic, barking dogs) keeps silence auto-stop from triggering, "
-        . "recording automatically stops at this limit so your Groq quota isn't wasted.`n`n"
-        . "• 30 sec is ideal for normal hands-free dictation.`n"
-        . "• Manual hotkey recordings use 'Max record (sec)' in the General tab.",
+    btnMaxInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Max (sec) — Safety Limit",
-        "Iconi"
+        "Maximum length of a single voice-triggered recording (5–120 seconds).`n`n"
+        . "If background noise (TV, traffic, barking dogs) prevents silence auto-stop from triggering, recording stops here so your Groq quota isn't wasted.`n`n"
+        . "• Manual hotkey recordings use 'Max record (sec)' in the General tab."
     ))
-    lblWkSens := g.Add("Text", "x396 y414 w112", "Mic sensitivity")
+
+    lblWkSens := g.Add("Text", "x396 y414 w88", "Mic sensitivity")
     TrackColor(lblWkSens, th.dimB)
-    lblWkTh := g.Add("Text", "x518 y414 w80", "Threshold")
+    btnSensInfo := g.Add("Text", "x486 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    btnSensInfo.SetFont("s8 bold c" th.tabFg)
+    TrackExempt(btnSensInfo)
+    btnSensInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Mic Sensitivity Presets",
+        "Quick presets that automatically set the Threshold box:`n`n"
+        . "• High (quiet) = 145 — soft voice, silent room.`n"
+        . "• Medium = 260 — normal desk environment.`n"
+        . "• Low (noisy) = 500 — dogs barking, traffic, TV, loud keyboard.`n`n"
+        . "Short spikes under ~200 ms are automatically ignored."
+    ))
+
+    lblWkTh := g.Add("Text", "x518 y414 w58", "Threshold")
     TrackColor(lblWkTh, th.dimB)
+    btnThInfo := g.Add("Text", "x578 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    btnThInfo.SetFont("s8 bold c" th.tabFg)
+    TrackExempt(btnThInfo)
+    btnThInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Speech Threshold (Advanced)",
+        "Minimum mic volume peak (16-bit scale: 50–10000) required to count as real speech.`n`n"
+        . "• Lower if soft words get cut off.`n"
+        . "• Raise if background noise keeps the mic open.`n"
+        . "• Check tmp\wake_debug.log to see your mic's exact peak levels."
+    ))
     g.SetFont("s10 norm")
     edWakePhrase := g.Add("Edit", "x22 y434 w156", cfg.wakeWordPhrase)
     edWakeSilMs := g.Add("Edit", "x190 y434 w98 Number", cfg.wakeWordSilenceStopMs)
