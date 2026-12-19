@@ -2125,8 +2125,20 @@ OpenSettingsGui(*) {
     TrackColor(lblWkP, th.dimB)
     lblWkSil := g.Add("Text", "x190 y414 w98", "Silence (ms)")
     TrackColor(lblWkSil, th.dimB)
-    lblWkMax := g.Add("Text", "x298 y414 w88", "Max (sec)")
+    lblWkMax := g.Add("Text", "x298 y414 w64", "Max (sec)")
     TrackColor(lblWkMax, th.dimB)
+    btnMaxInfo := g.Add("Text", "x364 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    btnMaxInfo.SetFont("s8 bold c" th.tabFg)
+    TrackExempt(btnMaxInfo)
+    btnMaxInfo.OnEvent("Click", (*) => MsgBox(
+        "Sets the maximum length of a single voice-triggered recording (5–120 seconds).`n`n"
+        . "If background noise (TV, traffic, barking dogs) keeps silence auto-stop from triggering, "
+        . "recording automatically stops at this limit so your Groq quota isn't wasted.`n`n"
+        . "• 30 sec is ideal for normal hands-free dictation.`n"
+        . "• Manual hotkey recordings use 'Max record (sec)' in the General tab.",
+        "Max (sec) — Safety Limit",
+        "Iconi"
+    ))
     lblWkSens := g.Add("Text", "x396 y414 w112", "Mic sensitivity")
     TrackColor(lblWkSens, th.dimB)
     lblWkTh := g.Add("Text", "x518 y414 w80", "Threshold")
