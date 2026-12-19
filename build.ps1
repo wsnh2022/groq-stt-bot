@@ -31,6 +31,15 @@ if ($ValProc.ExitCode -ne 0) {
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
+$Running = Get-Process -Name "groq_stt" -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -eq $OutExe } catch { $false }
+}
+if ($Running) {
+    Write-Host "Stopping running groq_stt.exe (PID: $(($Running | Select-Object -ExpandProperty Id) -join ', '))..." -ForegroundColor Yellow
+    $Running | Stop-Process -Force
+    Start-Sleep -Milliseconds 400
+}
+
 $ArgsList = @(
     '/in', "`"$Script`"",
     '/out', "`"$OutExe`"",
@@ -44,6 +53,9 @@ if (Test-Path $Icon) {
 Write-Host "2) Compiling with Ahk2Exe..." -ForegroundColor Cyan
 $Proc = Start-Process -FilePath $Ahk2Exe -ArgumentList $ArgsList -Wait -PassThru
 if ($Proc.ExitCode -ne 0) {
+    if ($Proc.ExitCode -eq 69) {
+        throw "Ahk2Exe failed (exit 69): could not overwrite '$OutExe'. Close any running groq_stt.exe (or antivirus lock) and try again."
+    }
     throw "Ahk2Exe failed (exit $($Proc.ExitCode))."
 }
 

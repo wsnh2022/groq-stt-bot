@@ -765,7 +765,7 @@ GetGpuStatsSummary() {
 
 RefreshLocalStats() {
     global localWhisperPid, localStatsText, localStatsTimer
-    running := (localWhisperPid > 0 && ProcessExist(localWhisperPid)) || IsLocalServerReady()
+    running := (localWhisperPid > 0 && ProcessExist(localWhisperPid)) || ProcessExist("whisper-server.exe")
     if (!running) {
         localStatsText := ""
         SetTimer(localStatsTimer, 0)
@@ -2014,8 +2014,11 @@ OpenSettingsGui(*) {
     g.SetFont("s10", "Segoe UI")
 
     ; ---- Header ----
-    if FileExist(iconPath)
+    if (A_IsCompiled) {
+        try g.Add("Picture", "x20 y14 w38 h38 Icon1", A_ScriptFullPath)
+    } else if FileExist(iconPath) {
         try g.Add("Picture", "x20 y14 w38 h38", iconPath)
+    }
     g.SetFont("s15 bold", "Segoe UI")
     g.Add("Text", "x66 y12 w380", "Groq STT")
     g.SetFont("s9 norm", "Segoe UI")
@@ -2044,6 +2047,13 @@ OpenSettingsGui(*) {
     for hwnd, c in g
         seen[hwnd] := true
     groups := []
+    infoBtns := []
+    infoAccentFg := th.dark ? th.accent : "166534"
+    TrackInfoBtn(btn) {
+        btn.SetFont("s8 bold c" infoAccentFg)
+        TrackExempt(btn)
+        infoBtns.Push(btn)
+    }
 
     ; ---- Tab 1: General ----
     g.SetFont("s10 bold")
@@ -2070,12 +2080,38 @@ OpenSettingsGui(*) {
     TrackExempt(sep1)
 
     g.SetFont("s9 norm")
-    lblRD := g.Add("Text", "x22 y318 w178", "Restore delay (ms)")
+    lblRD := g.Add("Text", "x22 y318 w108", "Restore delay (ms)")
     TrackColor(lblRD, th.dimB)
-    lblMin := g.Add("Text", "x220 y318 w178", "Min record (ms)")
+    btnRDInfo := g.Add("Text", "x132 y318 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    TrackInfoBtn(btnRDInfo)
+    btnRDInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Restore delay (ms)",
+        "How long to wait after sending Ctrl+V before restoring your previous clipboard contents (when 'Restore previous clipboard' is enabled).`n`n"
+        . "• Default: 120 ms (0.12 s).`n"
+        . "• Tip: Increase to 200–300 ms if slow apps occasionally paste your old clipboard text instead of the transcription."
+    ))
+
+    lblMin := g.Add("Text", "x220 y318 w92", "Min record (ms)")
     TrackColor(lblMin, th.dimB)
-    lblMax := g.Add("Text", "x418 y318 w180", "Max record (sec)")
+    btnMinRecInfo := g.Add("Text", "x314 y318 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    TrackInfoBtn(btnMinRecInfo)
+    btnMinRecInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Min record (ms)",
+        "Minimum recording length required before audio is sent for transcription.`n`n"
+        . "• Recordings shorter than this are discarded ('Too short — discarded') to prevent accidental hotkey taps from using quota.`n"
+        . "• Default: 350 ms (0.35 s)."
+    ))
+
+    lblMax := g.Add("Text", "x418 y318 w98", "Max record (sec)")
     TrackColor(lblMax, th.dimB)
+    btnMaxRecInfo := g.Add("Text", "x518 y318 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    TrackInfoBtn(btnMaxRecInfo)
+    btnMaxRecInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Max record (sec)",
+        "Maximum length for a manual hotkey recording (10–600 seconds) before it automatically stops and processes.`n`n"
+        . "• Default: 600 s (10 minutes).`n"
+        . "• Hands-free wake-word recordings use their own 'Max (sec)' limit in the Audio & Wake tab."
+    ))
     g.SetFont("s10 norm")
     edRestoreMs := g.Add("Edit", "x22 y338 w178 Number", cfg.restoreDelayMs)
     edMinMs := g.Add("Edit", "x220 y338 w178 Number", cfg.minRecordMs)
@@ -2097,8 +2133,17 @@ OpenSettingsGui(*) {
     sepOp := g.Add("Text", "x22 y398 w576 h1 Background" th.line)
     TrackExempt(sepOp)
     g.SetFont("s9 norm")
-    lblOp := g.Add("Text", "x22 y414 w220", "Overlay Opacity (80–255)")
+    lblOp := g.Add("Text", "x22 y414 w150", "Overlay Opacity (80–255)")
     TrackColor(lblOp, th.dimB)
+    btnOpInfo := g.Add("Text", "x174 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    TrackInfoBtn(btnOpInfo)
+    btnOpInfo.OnEvent("Click", (*) => ShowInfoPopup(
+        "Overlay Opacity (80–255)",
+        "Controls how solid or see-through the floating status overlay is (Windows alpha value).`n`n"
+        . "• 80 = very translucent (~31% solid).`n"
+        . "• 185 = default (~73% solid).`n"
+        . "• 255 = completely solid (100%)."
+    ))
     g.SetFont("s10 norm")
     edOpacity := g.Add("Edit", "x22 y434 w110 Number", cfg.overlayOpacity)
     g.SetFont("s8 norm")
@@ -2146,6 +2191,11 @@ OpenSettingsGui(*) {
         btnSave.Opt("+Background" th.accent)
         btnSave.SetFont("c" th.accentText " bold")
         btnSave.Redraw()
+        infoAccentFg := th.dark ? th.accent : "166534"
+        for ib in infoBtns {
+            ib.SetFont("s8 bold c" infoAccentFg)
+            ib.Redraw()
+        }
         if (keyOk) {
             TextColors[lblKey.Hwnd] := th.dark ? th.accentB : ToBGR("166534")
             lblKey.Redraw()
@@ -2283,8 +2333,7 @@ OpenSettingsGui(*) {
     lblWkP := g.Add("Text", "x22 y414 w78", "Wake phrase")
     TrackColor(lblWkP, th.dimB)
     btnWkPInfo := g.Add("Text", "x102 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
-    btnWkPInfo.SetFont("s8 bold c" th.tabFg)
-    TrackExempt(btnWkPInfo)
+    TrackInfoBtn(btnWkPInfo)
     btnWkPInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Wake Phrase",
         "The spoken phrase that starts hands-free recording via Windows SAPI (100% offline, zero Groq quota used while idle).`n`n"
@@ -2295,8 +2344,7 @@ OpenSettingsGui(*) {
     lblWkSil := g.Add("Text", "x190 y414 w74", "Silence (ms)")
     TrackColor(lblWkSil, th.dimB)
     btnSilInfo := g.Add("Text", "x266 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
-    btnSilInfo.SetFont("s8 bold c" th.tabFg)
-    TrackExempt(btnSilInfo)
+    TrackInfoBtn(btnSilInfo)
     btnSilInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Silence (ms) — Auto-Stop Delay",
         "How long to wait after you stop speaking before automatically ending the clip and transcribing (500–10000 ms).`n`n"
@@ -2307,8 +2355,7 @@ OpenSettingsGui(*) {
     lblWkMax := g.Add("Text", "x298 y414 w64", "Max (sec)")
     TrackColor(lblWkMax, th.dimB)
     btnMaxInfo := g.Add("Text", "x364 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
-    btnMaxInfo.SetFont("s8 bold c" th.tabFg)
-    TrackExempt(btnMaxInfo)
+    TrackInfoBtn(btnMaxInfo)
     btnMaxInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Max (sec) — Safety Limit",
         "Maximum length of a single voice-triggered recording (5–120 seconds).`n`n"
@@ -2319,8 +2366,7 @@ OpenSettingsGui(*) {
     lblWkSens := g.Add("Text", "x396 y414 w88", "Mic sensitivity")
     TrackColor(lblWkSens, th.dimB)
     btnSensInfo := g.Add("Text", "x486 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
-    btnSensInfo.SetFont("s8 bold c" th.tabFg)
-    TrackExempt(btnSensInfo)
+    TrackInfoBtn(btnSensInfo)
     btnSensInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Mic Sensitivity Presets",
         "Quick presets that automatically set the Threshold box:`n`n"
@@ -2333,8 +2379,7 @@ OpenSettingsGui(*) {
     lblWkTh := g.Add("Text", "x518 y414 w58", "Threshold")
     TrackColor(lblWkTh, th.dimB)
     btnThInfo := g.Add("Text", "x578 y414 w18 h16 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
-    btnThInfo.SetFont("s8 bold c" th.tabFg)
-    TrackExempt(btnThInfo)
+    TrackInfoBtn(btnThInfo)
     btnThInfo.OnEvent("Click", (*) => ShowInfoPopup(
         "Speech Threshold (Advanced)",
         "Minimum mic volume peak (16-bit scale: 50–10000) required to count as real speech.`n`n"
@@ -2410,10 +2455,8 @@ OpenSettingsGui(*) {
 
     RefreshLocalUi() {
         global localStatsText
-        running := (localWhisperPid > 0 && ProcessExist(localWhisperPid)) || IsLocalServerReady()
+        running := (localWhisperPid > 0 && ProcessExist(localWhisperPid)) || ProcessExist("whisper-server.exe")
         if (running) {
-            if (localStatsText = "")
-                RefreshLocalStats()
             btnLocToggle.Value := "Stop Local Whisper"
             btnLocToggle.Opt("+Background4A1E24")
             btnLocToggle.SetFont("cF87171 bold")
@@ -2443,6 +2486,15 @@ OpenSettingsGui(*) {
     localUiRefreshCb := RefreshLocalUi
     groups.Push(GrabNewControls(g, seen))
 
+    DeferredLocalStatsRefresh() {
+        global localUiRefreshCb
+        if (activeTabIdx != 4 || !HasMethod(localUiRefreshCb, "Call"))
+            return
+        RefreshLocalStats()
+        if (activeTabIdx = 4 && HasMethod(localUiRefreshCb, "Call"))
+            localUiRefreshCb.Call()
+    }
+
     ; ---- Tab switching ----
     SelectTab(idx, *) {
         global localUiTimer
@@ -2450,12 +2502,6 @@ OpenSettingsGui(*) {
         for j, grp in groups {
             for c in grp
                 c.Visible := (j = idx)
-        }
-        if (idx = 4) {
-            RefreshLocalUi()
-            SetTimer(localUiTimer, 5000)
-        } else {
-            SetTimer(localUiTimer, 0)
         }
         for j, lb in labels {
             if (j = idx) {
@@ -2466,6 +2512,14 @@ OpenSettingsGui(*) {
                 lb.SetFont("c" th.tabFg " norm")
             }
             lb.Redraw()
+        }
+        if (idx = 4) {
+            RefreshLocalUi()
+            SetTimer(DeferredLocalStatsRefresh, -50)
+            SetTimer(localUiTimer, 5000)
+        } else {
+            SetTimer(DeferredLocalStatsRefresh, 0)
+            SetTimer(localUiTimer, 0)
         }
     }
     for i, lb in labels
@@ -2490,6 +2544,7 @@ OpenSettingsGui(*) {
 
     CloseGui(*) {
         global settingsGui, ThemedGuis, TextColors, Exempt, localUiTimer, localUiRefreshCb
+        SetTimer(DeferredLocalStatsRefresh, 0)
         SetTimer(localUiTimer, 0)
         localUiRefreshCb := 0
         if IsObject(settingsGui) {
