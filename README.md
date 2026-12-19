@@ -61,9 +61,9 @@
 
 No need to edit any config files — everything lives in one clean window:
 
-- **General** — Change your hotkey, auto-paste, clipboard restore, and pill transparency.
+- **General** — Change your hotkey, auto-paste, clipboard restore, pill transparency, and **9-swatch accent color**.
 - **Models** — Pick the cloud AI models and customize the Translation or Cleanup instructions.
-- **Audio & Wake** — Manage your API key, turn `"start typing"` on/off, and tune mic sensitivity.
+- **Audio & Wake** — Manage your API key, turn `"start typing"` on/off *(ON by default)*, pick **3-level mic sensitivity** (`High` / `Medium` / `Low`), and click **`i`** info buttons for help.
 - **Local Whisper** — Switch between `auto`, `groq`, or `local`, and start/stop Local Whisper while seeing live RAM & GPU usage.
 
 ---
@@ -102,7 +102,8 @@ Want unlimited offline backup on your own PC? Follow the 3-step guide in **[`LOC
 ## Quick Fixes (FAQ)
 
 - **"GROQ_API_KEY missing":** Right-click tray → **Settings… → Audio & Wake → Edit .env**, paste your key, save, and reload.
-- **Voice trigger stops too early while speaking:** Open **Settings… → Audio & Wake** and slightly lower **Speech thresh.** (e.g. `130–145`) or increase **Silence stop (ms)**.
+- **Build it yourself:** Run `.\build.ps1` anytime to validate and rebuild `dist\groq_stt.exe`.
+- **Voice trigger stops too early / dogs barking outside:** Open **Settings… → Audio & Wake** and switch **Mic sensitivity** to **`High (quiet)`** (soft voice), **`Medium`** (normal), or **`Low (noisy)`** (dogs/traffic). Short spikes under `~200 ms` are ignored automatically.
 - **Cleanup popup didn't appear:** It only pops up for longer sentences (12+ words), fillers like `"um"` / `"uh"`, or translated speech. Double-press your hotkey while idle to reopen the last 5.
 - **No sound / empty recording:** Check Windows **Settings → Privacy & security → Microphone** and make sure your correct mic is selected.
 - **PC running low on GPU memory:** Click **Tray → Stop Local Whisper (Free VRAM)** anytime you're not using offline mode.

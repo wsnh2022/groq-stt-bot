@@ -12,7 +12,7 @@ Speak in **any of 99 supported languages** (e.g. **English, Tamil, Telugu**, Hin
 
 ## Key Features
 
-- **Shareable standalone `.exe`:** Run [`dist/groq_stt.exe`](dist/groq_stt.exe) (~1.14 MB) on any Windows 10/11 PC with no installs required. On first launch in an empty folder, it automatically creates `config.ini`, `.env`, and `tmp\`.
+- **Shareable standalone `.exe`:** Run [`dist/groq_stt.exe`](dist/groq_stt.exe) (~1.15 MB) on any Windows 10/11 PC with no installs required. On first launch in an empty folder, it automatically creates `config.ini`, `.env`, and `tmp\`. Rebuild anytime with `.\build.ps1`.
 - **Instant hotkey dictation:** Press your hotkey (default `Alt+Space`, configurable to `F5`, `F9`, etc.) to start and stop recording. Press `Esc` to cancel anytime.
 - **Smart 3-tier STT fallback (`Provider=auto`):**
   1. **Groq `whisper-large-v3-turbo`** — fastest cloud transcription (~0.3 s).
@@ -24,7 +24,9 @@ Speak in **any of 99 supported languages** (e.g. **English, Tamil, Telugu**, Hin
   - Your exact spoken text is **always pasted immediately** while preserving your previous clipboard.
   - For longer, translated, or filler-heavy clips, an optional chat model (`openai/gpt-oss-20b` / `qwen/qwen3.8-27b`) opens a small bottom-right popup (doesn't steal keyboard focus) with **Insert**, **Copy**, and **Dismiss** plus a 12 s countdown.
   - Double-press your main hotkey while idle to open/close the **Last 5 Cleanups**.
-- **Full 4-tab Settings GUI (`620 × 640`, Dark/Light mode):** Configure **every** day-to-day option from **Tray → Settings…** — no manual `.ini` editing required.
+- **Full 4-tab Settings GUI (`620 × 640`, Dark/Light + Dynamic Accent):** Configure **every** day-to-day option from **Tray → Settings…** — includes a **9-swatch dynamic accent color picker** (wired live across tabs, buttons, popups, and overlay), **dark-mode `i` info popups** for all wake-word settings, and a **3-level mic sensitivity preset** (`High=145`, `Medium=260`, `Low=500`) with short noise-spike rejection (`~200 ms`).
+- **Native Dark/Light tray menu:** Automatically matches Windows theme via `uxtheme.dll` ordinals `#135`/`#136`.
+- **Safe WAV gain normalization:** `NormalizeWavInPlace()` boosts quiet 16-bit PCM recordings toward `67%` peak (max `12×`, zero clipping) before sending to Groq or Local Whisper.
 - **Live Local Whisper status & VRAM control:** See live **RAM**, **GPU VRAM**, and **GPU load %** directly inside **Settings → Local Whisper**, with a one-click **Start Local Whisper** / **Stop Local Whisper** button.
 - **Clear, beginner-friendly Tray hover tooltip:**
   ```text
@@ -111,9 +113,9 @@ Speak in **any of 99 supported languages** (e.g. **English, Tamil, Telugu**, Hin
 
 | Tab | What You Can Control |
 | :--- | :--- |
-| **General** | Hotkey, auto-paste, restore clipboard, overlay on/off, reset pill position, restore delay, min/max record time, **overlay opacity (80–255)** |
+| **General** | Hotkey, auto-paste, restore clipboard, overlay on/off, reset pill position, restore delay, min/max record time, **overlay opacity (80–255)**, **9-swatch dynamic accent color** |
 | **Models** | Primary/fallback Groq models, always-translate toggle, **Translation Prompt** *(3-line)*, HTTP timeout, auto-cleanup toggle, cleanup model, **Cleanup Prompt** *(4-line)* |
-| **Audio & Wake** | Silent-mic guard, Groq API key (`.env`), voice trigger on/off, trigger phrase, silence auto-stop (ms), max clip (sec), **speech threshold (50–10000)** |
+| **Audio & Wake** | Silent-mic guard, Groq API key (`.env`), voice trigger on/off *(default ON)*, trigger phrase, silence auto-stop (ms), max clip (sec), **3-level mic sensitivity + threshold** + dark-mode **`i`** info popups |
 | **Local Whisper** | Provider (`auto` / `groq` / `local`), local Tamil translation toggle, port & URL, `whisper-server.exe` path, GGML model path, **live Start/Stop button with RAM/VRAM/GPU load** |
 
 ### Tip: Understanding the Two Prompts
@@ -190,7 +192,8 @@ To keep the entire app in one fast, dependency-free AutoHotkey v2 script:
 
 ```text
 groq_stt.ahk            # Main single-file AutoHotkey v2 source
-dist/groq_stt.exe       # Standalone shareable Windows executable (1.14 MB)
+build.ps1               # One-command validate + Ahk2Exe compiler script
+dist/groq_stt.exe       # Standalone shareable Windows executable (1.15 MB)
 README.md               # Simple, beginner-friendly user guide (main landing page)
 ENGINEERING_WORKFLOW.md # Full technical architecture, stack, quotas & engineering notes
 LOCAL_WHISPER_SETUP.md  # 3-step guide for optional offline whisper.cpp setup
