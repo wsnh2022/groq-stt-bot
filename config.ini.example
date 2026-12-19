@@ -18,6 +18,8 @@ MaxRecordSec=600
 ShowOverlay=1
 ; Floating status pill opacity (80 = very transparent, 255 = solid)
 OverlayOpacity=185
+; Dynamic UI accent color (6-digit hex, e.g. 4DFF7F, FFC857, 56CCF2)
+AccentColor=4DFF7F
 
 [Groq]
 ; Primary fast model for auto-detection and English transcription

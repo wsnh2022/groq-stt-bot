@@ -30,7 +30,8 @@ InitFirstRunFiles(cfgPath, envFile) {
             . "MinRecordMs=350`r`n"
             . "MaxRecordSec=600`r`n"
             . "ShowOverlay=1`r`n"
-            . "OverlayOpacity=185`r`n`r`n"
+            . "OverlayOpacity=185`r`n"
+            . "AccentColor=4DFF7F`r`n`r`n"
             . "[Groq]`r`n"
             . "PrimaryModel=whisper-large-v3-turbo`r`n"
             . "FallbackModel=whisper-large-v3`r`n"
@@ -91,6 +92,7 @@ cfg := {
     maxRecordSec: Max(10, Min(600, SafeInt(IniRead(configPath, "General", "MaxRecordSec", "600"), 600))),
     showOverlay: SafeInt(IniRead(configPath, "General", "ShowOverlay", "1"), 1),
     overlayOpacity: Max(80, Min(255, SafeInt(IniRead(configPath, "General", "OverlayOpacity", "185"), 185))),
+    accentColor: NormalizeHexColor(IniRead(configPath, "General", "AccentColor", "4DFF7F")),
     overlayX: IniRead(configPath, "General", "OverlayX", ""),
     overlayY: IniRead(configPath, "General", "OverlayY", ""),
     silencePeakThreshold: Max(0, Min(32767, SafeInt(IniRead(configPath, "Audio", "SilencePeakThreshold", "100"), 100))),
@@ -1758,14 +1760,32 @@ IsDarkTheme() {
 ToBGR(hex) => ((Integer("0x" SubStr(hex, 1, 2))) | (Integer("0x" SubStr(hex, 3, 2)) << 8) | (Integer("0x" SubStr(hex, 5,
     2)) << 16))
 
+NormalizeHexColor(raw, fallback := "4DFF7F") {
+    s := StrUpper(Trim(String(raw)))
+    if (SubStr(s, 1, 1) = "#")
+        s := SubStr(s, 2)
+    return RegExMatch(s, "^[0-9A-F]{6}$") ? s : fallback
+}
+
+GetAccentTextColor(hex) {
+    hex := NormalizeHexColor(hex)
+    r := Integer("0x" SubStr(hex, 1, 2))
+    g := Integer("0x" SubStr(hex, 3, 2))
+    b := Integer("0x" SubStr(hex, 5, 2))
+    lum := (0.299 * r + 0.587 * g + 0.114 * b)
+    return (lum >= 140) ? "0F0F0F" : "FFFFFF"
+}
+
 GetThemeColors() {
-    global BrushCache
+    global BrushCache, cfg
     dark := IsDarkTheme()
+    acc := NormalizeHexColor(cfg.accentColor)
+    accTxt := GetAccentTextColor(acc)
     t := dark
         ? { bg: "161616", fg: "F2F2F2", ctl: "222226", dim: "A0A0AA", line: "3C3C44", tabBg: "32323A", tabFg: "ECECEC",
-            accent: "4DFF7F", accentText: "0F0F0F", err: "F87171" }
+            accent: acc, accentText: accTxt, err: "F87171" }
             : { bg: "FFFFFF", fg: "1A1A1A", ctl: "FFFFFF", dim: "6B6B6B", line: "E2E2E2", tabBg: "EFEFEF", tabFg: "333333",
-                accent: "4DFF7F", accentText: "0F0F0F", err: "B91C1C" }
+                accent: acc, accentText: accTxt, err: "B91C1C" }
     t.dark := dark
     t.bgB := ToBGR(t.bg)
     t.fgB := ToBGR(t.fg)
@@ -2086,6 +2106,68 @@ OpenSettingsGui(*) {
     TrackColor(opHint, th.dimB)
     edOpacity.OnEvent("Change", (*) => (opHint.Value := (SafeInt(edOpacity.Value, 185) >= 80 && SafeInt(edOpacity.Value, 185) <= 255) ? Format("= {}% solid  (80 = translucent, 255 = solid)", Round(SafeInt(edOpacity.Value, 185) * 100 / 255)) : "Range: 80–255"))
     g.SetFont("s10 norm")
+
+    sepAcc := g.Add("Text", "x22 y476 w576 h1 Background" th.line)
+    TrackExempt(sepAcc)
+    g.SetFont("s9 norm")
+    lblAcc := g.Add("Text", "x22 y490 w240", "Accent Color")
+    TrackColor(lblAcc, th.dimB)
+    accentHexLabel := g.Add("Text", "x450 y490 w148 Right", "#" NormalizeHexColor(cfg.accentColor))
+    TrackColor(accentHexLabel, th.dimB)
+    g.SetFont("s10 norm")
+
+    accentChoices := ["FFC857", "FF6B4A", "FF5EA8", "D95DF7", "9A6BFA", "5B8FF9", "56CCF2", "4DE0B2", "4DFF7F"]
+    chosenAccent := NormalizeHexColor(cfg.accentColor)
+    swatchRings := []
+    swatchDots := []
+    activeTabIdx := 1
+
+    SelectAccent(hex, *) {
+        chosenAccent := NormalizeHexColor(hex)
+        accentHexLabel.Value := "#" chosenAccent
+        th.accent := chosenAccent
+        th.accentText := GetAccentTextColor(chosenAccent)
+        th.accentB := ToBGR(chosenAccent)
+        for j, rng in swatchRings {
+            isSel := (accentChoices[j] = chosenAccent)
+            rng.Opt("+Background" (isSel ? "FFFFFF" : th.line))
+            rng.Redraw()
+        }
+        for j, lb in labels {
+            if (j = activeTabIdx) {
+                lb.Opt("+Background" th.accent)
+                lb.SetFont("c" th.accentText " bold")
+            } else {
+                lb.Opt("+Background" th.tabBg)
+                lb.SetFont("c" th.tabFg " norm")
+            }
+            lb.Redraw()
+        }
+        btnSave.Opt("+Background" th.accent)
+        btnSave.SetFont("c" th.accentText " bold")
+        btnSave.Redraw()
+        if (keyOk) {
+            TextColors[lblKey.Hwnd] := th.dark ? th.accentB : ToBGR("166534")
+            lblKey.Redraw()
+        }
+    }
+
+    sx := 22
+    sy := 516
+    for i, hex in accentChoices {
+        ring := g.Add("Text", "x" sx " y" sy " w36 h36 +0x100 Background" (hex = chosenAccent ? "FFFFFF" : th.line), "")
+        TrackExempt(ring)
+        WinSetRegion("0-0 w36 h36 E", ring.Hwnd)
+        swatchRings.Push(ring)
+
+        dot := g.Add("Text", "x" (sx + 4) " y" (sy + 4) " w28 h28 +0x100 Background" hex, "")
+        TrackExempt(dot)
+        WinSetRegion("0-0 w28 h28 E", dot.Hwnd)
+        dot.OnEvent("Click", SelectAccent.Bind(hex))
+        ring.OnEvent("Click", SelectAccent.Bind(hex))
+        swatchDots.Push(dot)
+        sx += 46
+    }
     groups.Push(GrabNewControls(g, seen))
 
     ; ---- Tab 2: Models & Translation ----
@@ -2364,6 +2446,7 @@ OpenSettingsGui(*) {
     ; ---- Tab switching ----
     SelectTab(idx, *) {
         global localUiTimer
+        activeTabIdx := idx
         for j, grp in groups {
             for c in grp
                 c.Visible := (j = idx)
@@ -2489,6 +2572,7 @@ OpenSettingsGui(*) {
         cfg.restoreClipboard := cbRestore.Value
         cfg.showOverlay := cbOverlay.Value
         cfg.overlayOpacity := newOpacity
+        cfg.accentColor := chosenAccent
         cfg.restoreDelayMs := newRestoreMs
         cfg.minRecordMs := newMinMs
         cfg.maxRecordSec := newMaxSec
@@ -2524,6 +2608,7 @@ OpenSettingsGui(*) {
         SaveSetting("General", "MaxRecordSec", String(cfg.maxRecordSec))
         SaveSetting("General", "ShowOverlay", cfg.showOverlay ? "1" : "0")
         SaveSetting("General", "OverlayOpacity", String(cfg.overlayOpacity))
+        SaveSetting("General", "AccentColor", cfg.accentColor)
         SaveSetting("Groq", "PrimaryModel", cfg.primaryModel)
         SaveSetting("Groq", "FallbackModel", cfg.fallbackModel)
         SaveSetting("Groq", "AlwaysTranslate", cfg.alwaysTranslate ? "1" : "0")
@@ -3790,7 +3875,7 @@ class StatusOverlay {
             : "Speak now · waiting for speech..."
     )
     ShowProcessing(message := "Transcribing...") => this.Show(message, "F59E0B", 0, "Press Esc to cancel")
-    ShowSuccess(message) => this.Show(message, "22C55E", 3600)
+    ShowSuccess(message) => this.Show(message, cfg.accentColor, 3600)
     ShowError(message) => this.Show(message, "F87171", 6500, "Check tray icon or retry")
 
     Hide() {
