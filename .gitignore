@@ -1,0 +1,10 @@
+.env
+.env.*
+config.ini
+tmp/
+whisper/
+dist/
+*.wav
+*.log
+*.bak
+__pycache__/

@@ -1,0 +1,72 @@
+; Groq Speech-to-Text Bot Configuration
+; Copy this file to config.ini (or use tray menu -> Open Config) to customize settings.
+
+[General]
+; Global toggle hotkey (AHK v2 syntax). !Space = Alt+Space
+Hotkey=!Space
+; Automatically paste transcribed text into the active window (1 = yes, 0 = copy to clipboard only)
+AutoPaste=1
+; Restore the previous clipboard contents after pasting (1 = yes, 0 = keep transcribed text)
+RestoreClipboard=1
+; Delay in ms before restoring clipboard after Ctrl+V
+RestoreDelayMs=120
+; Ignore recordings shorter than this (milliseconds) to avoid wasting API calls
+MinRecordMs=350
+; Auto-stop before hitting Groq's 25 MB free-tier limit (16 kHz mono PCM ~= 1.92 MB/min)
+MaxRecordSec=600
+; Show floating status pill (1 = yes, 0 = no)
+ShowOverlay=1
+; Floating status pill opacity (80 = very transparent, 255 = solid)
+OverlayOpacity=185
+
+[Groq]
+; Primary fast model for auto-detection and English transcription
+PrimaryModel=whisper-large-v3-turbo
+; Fallback model used for translation when non-English (e.g. Tamil) is detected
+FallbackModel=whisper-large-v3
+; 0 = auto-detect language (use turbo for English, fallback to v3 translation for Tamil/other)
+; 1 = always send audio directly to v3 /audio/translations
+AlwaysTranslate=0
+; Optional prompt for the v3 English translation step
+TranslatePrompt=Translate carefully into clear, natural, accurate English. Keep any English words intact and translate Tamil speech accurately into idiomatic English.
+; HTTP receive timeout in seconds
+TimeoutSec=20
+; Optional light cleanup suggestion popup (1 = ON by default; always pastes raw first)
+; Double-press the main Hotkey while idle to open/close the Last 5 Cleanups popup
+AutoCleanup=1
+; Active fast free-tier chat model for light cleanup
+CleanupModel=qwen/qwen3.8-27b
+; System prompt for light cleanup
+CleanupPrompt=Rewrite this voice transcript into clear, natural, concise written English. Remove all filler words (um, uh, like, so yeah, basically, you know), drop redundant wording, apply self-corrections (keep only the corrected version), and fix grammar, tense, and phrasing. Keep the exact meaning, facts, numbers, and names. Output ONLY the rewritten text, with no quotes or preamble.
+
+[Audio]
+; Preferred recording sample rate (Groq resamples to 16000 Hz mono internally)
+SampleRate=16000
+BitsPerSample=16
+Channels=1
+; Skip uploading pure digital silence / muted mic (16-bit PCM peak 0-32767; 0 disables)
+SilencePeakThreshold=100
+
+[WakeWord]
+; Opt-in local Windows SAPI wake-word listener (0 = off, 1 = on). Existing hotkey stays unchanged.
+Enabled=0
+; Trigger phrase to start hands-free listening
+Phrase=start typing
+; Auto-stop after this many ms of silence once speech has started (500-10000)
+SilenceStopMs=1500
+; Hard cap for a wake-word clip in seconds (5-120)
+MaxRecordSec=30
+; Real-time mic peak threshold (16-bit scale 50-10000) to detect speech vs silence
+SpeechThreshold=150
+
+[STT]
+; Transcription provider: groq | local | auto (Groq first, auto-fallback to local whisper.cpp on 429)
+Provider=groq
+; Local whisper.cpp server port & endpoint
+LocalPort=8178
+LocalUrl=http://127.0.0.1:8178/inference
+; Paths relative to groq_stt.ahk (or absolute)
+LocalServerExe=whisper\whisper-server.exe
+LocalModelPath=whisper\models\ggml-large-v3-q5_0.bin
+; 1 = ask local whisper.cpp to translate non-English (e.g. Tamil) to English
+LocalTranslate=1
