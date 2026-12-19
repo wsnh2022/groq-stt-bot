@@ -50,7 +50,7 @@ InitFirstRunFiles(cfgPath, envFile) {
             . "Phrase=start typing`r`n"
             . "SilenceStopMs=1500`r`n"
             . "MaxRecordSec=30`r`n"
-            . "SpeechThreshold=150`r`n`r`n"
+            . "SpeechThreshold=260`r`n`r`n"
             . "[STT]`r`n"
             . "Provider=groq`r`n"
             . "LocalPort=8178`r`n"
@@ -113,7 +113,7 @@ cfg := {
     wakeWordPhrase: Trim(IniRead(configPath, "WakeWord", "Phrase", "start typing")),
     wakeWordSilenceStopMs: Max(500, Min(10000, SafeInt(IniRead(configPath, "WakeWord", "SilenceStopMs", "1500"), 1500))),
     wakeWordMaxRecordSec: Max(5, Min(120, SafeInt(IniRead(configPath, "WakeWord", "MaxRecordSec", "30"), 30))),
-    wakeWordSpeechThreshold: Max(50, Min(10000, SafeInt(IniRead(configPath, "WakeWord", "SpeechThreshold", "150"), 150))),
+    wakeWordSpeechThreshold: Max(50, Min(10000, SafeInt(IniRead(configPath, "WakeWord", "SpeechThreshold", "260"), 260))),
     sttProvider: StrLower(Trim(IniRead(configPath, "STT", "Provider", "groq"))),
     localPort: Max(1024, Min(65535, SafeInt(IniRead(configPath, "STT", "LocalPort", "8178"), 8178))),
     localUrl: Trim(IniRead(configPath, "STT", "LocalUrl", "http://127.0.0.1:8178/inference")),
@@ -139,6 +139,7 @@ wakePaused := false
 isWakeTriggered := false
 wakeSpeechSeen := false
 wakeLastSpeechTick := 0
+wakeLoudStreak := 0
 wakeMaxPeak := 0
 wakeSilenceTimer := CheckWakeSilence
 rateLimitUntilTick := 0
@@ -1000,6 +1001,7 @@ OnWakePhrase(heardText := "") {
     isWakeTriggered := true
     wakeSpeechSeen := false
     wakeLastSpeechTick := A_TickCount
+    wakeLoudStreak := 0
     wakeMaxPeak := 0
     UpdateTrayTip()
     WakeLog("trigger phrase='" heardText "' threshold=" cfg.wakeWordSpeechThreshold)
@@ -1053,7 +1055,7 @@ StopWakeSilenceMonitor() {
 
 CheckWakeSilence() {
     global state, isWakeTriggered, recorder, micMeter, cfg
-    global wakeSpeechSeen, wakeLastSpeechTick, wakeMaxPeak, overlay, tickTimer
+    global wakeSpeechSeen, wakeLastSpeechTick, wakeLoudStreak, wakeMaxPeak, overlay, tickTimer
 
     if (state != "recording" || !isWakeTriggered) {
         StopWakeSilenceMonitor()
@@ -1073,10 +1075,17 @@ CheckWakeSilence() {
         wakeMaxPeak := peak16
     threshold := cfg.wakeWordSpeechThreshold / 32768.0
     if (peak >= threshold) {
-        if (!wakeSpeechSeen)
+        wakeLoudStreak++
+        if (!wakeSpeechSeen) {
             WakeLog("speech_detected elapsedMs=" elapsedMs " peak=" peak16 " threshold=" cfg.wakeWordSpeechThreshold)
-        wakeSpeechSeen := true
-        wakeLastSpeechTick := A_TickCount
+            wakeSpeechSeen := true
+            wakeLastSpeechTick := A_TickCount
+        } else if (wakeLoudStreak >= 2) {
+            ; Require 2 consecutive frames (~200 ms) so short barks/clicks don't extend silence timer
+            wakeLastSpeechTick := A_TickCount
+        }
+    } else {
+        wakeLoudStreak := 0
     }
 
     ; Auto-stop after silence once speech has actually started
@@ -2112,22 +2121,27 @@ OpenSettingsGui(*) {
     cbWakeEn := g.Add("Checkbox", "x22 y388 w576 Checked" (cfg.wakeWordEnabled ? 1 : 0),
         "Enable wake word via Windows SAPI (opt-in; F9 / hotkey unchanged)")
     g.SetFont("s9 norm")
-    lblWkP := g.Add("Text", "x22 y418 w196", "Wake phrase")
+    lblWkP := g.Add("Text", "x22 y414 w156", "Wake phrase")
     TrackColor(lblWkP, th.dimB)
-    lblWkSil := g.Add("Text", "x230 y418 w116", "Silence stop (ms)")
+    lblWkSil := g.Add("Text", "x190 y414 w98", "Silence (ms)")
     TrackColor(lblWkSil, th.dimB)
-    lblWkMax := g.Add("Text", "x358 y418 w112", "Max clip (sec)")
+    lblWkMax := g.Add("Text", "x298 y414 w88", "Max (sec)")
     TrackColor(lblWkMax, th.dimB)
-    lblWkTh := g.Add("Text", "x482 y418 w116", "Speech thresh.")
+    lblWkSens := g.Add("Text", "x396 y414 w112", "Mic sensitivity")
+    TrackColor(lblWkSens, th.dimB)
+    lblWkTh := g.Add("Text", "x518 y414 w80", "Threshold")
     TrackColor(lblWkTh, th.dimB)
     g.SetFont("s10 norm")
-    edWakePhrase := g.Add("Edit", "x22 y438 w196", cfg.wakeWordPhrase)
-    edWakeSilMs := g.Add("Edit", "x230 y438 w116 Number", cfg.wakeWordSilenceStopMs)
-    edWakeMaxSec := g.Add("Edit", "x358 y438 w112 Number", cfg.wakeWordMaxRecordSec)
-    edWakeSpeech := g.Add("Edit", "x482 y438 w116 Number", cfg.wakeWordSpeechThreshold)
+    edWakePhrase := g.Add("Edit", "x22 y434 w156", cfg.wakeWordPhrase)
+    edWakeSilMs := g.Add("Edit", "x190 y434 w98 Number", cfg.wakeWordSilenceStopMs)
+    edWakeMaxSec := g.Add("Edit", "x298 y434 w88 Number", cfg.wakeWordMaxRecordSec)
+    sensIdx := (cfg.wakeWordSpeechThreshold <= 190) ? 1 : (cfg.wakeWordSpeechThreshold >= 400) ? 3 : 2
+    ddlMicSens := g.Add("DropDownList", "x396 y434 w112 Choose" sensIdx, ["High (quiet)", "Medium", "Low (noisy)"])
+    edWakeSpeech := g.Add("Edit", "x518 y434 w80 Number", cfg.wakeWordSpeechThreshold)
+    ddlMicSens.OnEvent("Change", (*) => (edWakeSpeech.Value := (ddlMicSens.Value = 1) ? 145 : (ddlMicSens.Value = 3) ? 500 : 260))
     g.SetFont("s8 norm")
     wkHint := g.Add("Text", "x22 y468 w576",
-        "100% local offline listener. Lower Speech thresh. if soft words cut off (range 50–10000).")
+        "High=145 (quiet room) · Medium=260 (normal) · Low=500 (dogs/traffic). Short spikes (<200 ms) are ignored.")
     TrackColor(wkHint, th.dimB)
     g.SetFont("s10 norm")
     groups.Push(GrabNewControls(g, seen))

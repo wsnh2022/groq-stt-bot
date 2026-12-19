@@ -56,8 +56,8 @@ Phrase=start typing
 SilenceStopMs=1500
 ; Hard cap for a wake-word clip in seconds (5-120)
 MaxRecordSec=30
-; Real-time mic peak threshold (16-bit scale 50-10000) to detect speech vs silence
-SpeechThreshold=150
+; Real-time mic peak threshold (16-bit scale 50-10000): High=145 (quiet), Medium=260, Low=500 (noisy)
+SpeechThreshold=260
 
 [STT]
 ; Transcription provider: groq | local | auto (Groq first, auto-fallback to local whisper.cpp on 429)
