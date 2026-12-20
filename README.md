@@ -15,6 +15,7 @@
 - **See your mic working live** — a small dark floating pill shows a timer and 5 moving voice bars that light up red when it hears you.
 - **Safe clipboard paste** — it pastes your text where you are typing and puts back whatever you had copied before.
 - **Optional AI polish** — your exact spoken words are **always pasted first**. For longer or messy sentences, a small corner popup offers a cleaner rewrite you can insert with one click.
+- **Voice Snippets** — say a short phrase like `"my calendar"` or `"my signature"` to instantly expand links, emails, addresses, or multi-line templates locally (zero extra API calls).
 - **Never stops working** — if Groq's free daily limit runs out, it can automatically switch to **Local Whisper** running on your own PC's graphics card (free and unlimited).
 - **Remembers everything** — your settings, last 10 transcripts, last 5 cleanups, and daily usage counts stay saved locally on your PC, even after restarts.
 
@@ -53,11 +54,12 @@
 | **Pause mic during calls** | Right-click tray icon → **Pause Wake Word** |
 | **See last 5 cleanups** | Double-press your hotkey quickly while idle |
 | **Copy an older transcript** | Right-click tray icon → **Recent History** |
+| **Manage voice snippets** | Right-click tray icon → **Voice Snippets…** |
 | **Move the floating pill** | Click and drag it anywhere *(it remembers the spot)* |
 
 ---
 
-## The 4 Settings Tabs (`Tray → Settings…`)
+## The 5 Settings Tabs (`Tray → Settings…`)
 
 No need to edit any config files — everything lives in one clean window:
 
@@ -65,6 +67,7 @@ No need to edit any config files — everything lives in one clean window:
 - **Models** — Pick the cloud AI models and customize the Translation or Cleanup instructions.
 - **Audio & Wake** — Manage your API key, turn `"start typing"` on/off *(ON by default)*, pick **3-level mic sensitivity** (`High` / `Medium` / `Low`), and click **`i`** info buttons for help.
 - **Local Whisper** — Switch between `auto`, `groq`, or `local`, and start/stop Local Whisper while seeing live RAM & GPU usage.
+- **Snippets** — Create and manage local text replacements (`Anywhere` or `Exact clip only`). Right-click a row to Edit, Enable/Disable, Duplicate, or Delete; double-click to edit in a separate window. Saved atomically in `tmp\snippets.txt` (with automatic `tmp\snippets.txt.bak` backup), and skips AI cleanup whenever a snippet matches so URLs and signatures stay verbatim.
 
 ---
 

@@ -58,7 +58,9 @@ InitFirstRunFiles(cfgPath, envFile) {
             . "LocalUrl=http://127.0.0.1:8178/inference`r`n"
             . "LocalServerExe=whisper\whisper-server.exe`r`n"
             . "LocalModelPath=whisper\models\ggml-large-v3-q5_0.bin`r`n"
-            . "LocalTranslate=1`r`n"
+            . "LocalTranslate=1`r`n`r`n"
+            . "[Snippets]`r`n"
+            . "Enabled=1`r`n"
         try {
             f := FileOpen(cfgPath, "w", "UTF-8")
             f.Write(defaultIni)
@@ -122,6 +124,7 @@ cfg := {
     localServerExe: Trim(IniRead(configPath, "STT", "LocalServerExe", "whisper\whisper-server.exe")),
     localModelPath: Trim(IniRead(configPath, "STT", "LocalModelPath", "whisper\models\ggml-large-v3-q5_0.bin")),
     localTranslate: SafeInt(IniRead(configPath, "STT", "LocalTranslate", "1"), 1),
+    snippetsEnabled: SafeInt(IniRead(configPath, "Snippets", "Enabled", "1"), 1),
     apiKey: LoadGroqApiKey(envPath)
 }
 
@@ -180,6 +183,8 @@ history := []
 maxHistory := 10
 historyFile := tmpDir "\history.txt"
 historyMenu := Menu()
+snippetsPath := tmpDir "\snippets.txt"
+snippets := []
 cleanupHistory := []
 maxCleanupHistory := 5
 cleanupHistoryFile := tmpDir "\cleanup_history.txt"
@@ -228,6 +233,7 @@ if (cfg.wakeWordEnabled)
 
 LoadHistory()
 LoadCleanupHistory()
+LoadSnippets()
 LoadQuotaState()
 RebuildQuotaMenu()
 RestoreRateLimitState()
@@ -1166,15 +1172,21 @@ HandleResultText(res) {
         ? (res.language != "" && res.language != "auto" ? StrUpper(res.language) " → EN (v3)" : "Translated → EN (v3)")
             : "EN (turbo)"
 
+    snipRes := ApplySnippets(text)
+    if (snipRes.count > 0) {
+        text := snipRes.text
+        baseBadge .= " · " snipRes.count (snipRes.count = 1 ? " snippet" : " snippets")
+    }
+
     targetHwnd := WinExist("A")
 
-    ; 1. Always insert/copy RAW spoken text immediately first
+    ; 1. Always insert/copy text immediately first
     CommitText(text, baseBadge)
     MaybeShowQuotaWarning(res)
 
     ; 2. Optionally run light cleanup right after and offer it as a non-intrusive popup
-    ; (Chat cleanup model has its own quota separate from Whisper STT and fails open on errors)
-    if (cfg.autoCleanup && NeedsCleanup(text, res.translated)) {
+    ; (Skip cleanup when snippets expanded so URLs, emails, signatures stay verbatim)
+    if (snipRes.count = 0 && cfg.autoCleanup && NeedsCleanup(text, res.translated)) {
         state := "processing"
         UpdateTrayTip()
         cl := { ok: false }
@@ -1577,6 +1589,7 @@ SetupTray() {
     A_TrayMenu.Add("Groq Quota (00:00 UTC)", quotaMenu)
     RebuildHistoryMenu()
     A_TrayMenu.Add("Recent History", historyMenu)
+    A_TrayMenu.Add("Voice Snippets...", (*) => OpenSettingsGui(5))
     A_TrayMenu.Add()
     A_TrayMenu.Add("Settings...", OpenSettingsGui)
     A_TrayMenu.Add("Reload", (*) => Reload())
@@ -1752,6 +1765,316 @@ OpenConfig(*) {
     Run('notepad.exe "' configPath '"')
 }
 
+OpenSnippetsFile(*) {
+    global snippetsPath
+    if !FileExist(snippetsPath) {
+        try {
+            f := FileOpen(snippetsPath, "w", "UTF-8")
+            f.Write("")
+            f.Close()
+        }
+    }
+    Run('notepad.exe "' snippetsPath '"')
+}
+
+LoadSnippets() {
+    global snippetsPath, snippets
+    arr := []
+    if !FileExist(snippetsPath) {
+        snippets := arr
+        return
+    }
+    try {
+        raw := FileRead(snippetsPath, "UTF-8")
+        for line in StrSplit(raw, "`n", "`r") {
+            if (Trim(line) = "")
+                continue
+            parts := StrSplit(line, "|", , 4)
+            if (parts.Length < 4)
+                continue
+            en := (Trim(parts[1]) = "0") ? 0 : 1
+            mode := (StrLower(Trim(parts[2])) = "exact") ? "exact" : "inline"
+            trig := Trim(DecodeHistField(parts[3]))
+            repl := DecodeHistField(parts[4])
+            if (trig = "")
+                continue
+            arr.Push({ enabled: en, mode: mode, trigger: trig, replacement: repl })
+        }
+    }
+    snippets := arr
+}
+
+SaveSnippets(arr) {
+    global snippetsPath
+    tmpPath := snippetsPath ".tmp"
+    bakPath := snippetsPath ".bak"
+    try {
+        buf := ""
+        for item in arr {
+            trig := Trim(item.trigger)
+            if (trig = "")
+                continue
+            en := item.enabled ? "1" : "0"
+            mode := (item.mode = "exact") ? "exact" : "inline"
+            buf .= en "|" mode "|" EncodeHistField(trig) "|" EncodeHistField(item.replacement) "`n"
+        }
+        f := FileOpen(tmpPath, "w", "UTF-8")
+        if !IsObject(f)
+            return false
+        f.Write(buf)
+        f.Close()
+        ; Keep backup of last non-empty snippets file before replacing
+        if FileExist(snippetsPath) && FileGetSize(snippetsPath) > 0
+            try FileCopy(snippetsPath, bakPath, 1)
+        FileMove(tmpPath, snippetsPath, 1)
+        return true
+    } catch {
+        try FileDelete(tmpPath)
+        return false
+    }
+}
+
+CloneSnippets(arr) {
+    out := []
+    for item in arr
+        out.Push({ enabled: item.enabled ? 1 : 0, mode: (item.mode = "exact" ? "exact" : "inline"), trigger: item.trigger, replacement: item.replacement })
+    return out
+}
+
+EscapeRegexLiteral(s) {
+    return "\Q" StrReplace(s, "\E", "\E\\E\Q") "\E"
+}
+
+ApplySnippets(text, list := 0) {
+    global cfg, snippets
+    if (!IsObject(list)) {
+        if (!cfg.snippetsEnabled)
+            return { text: text, count: 0, exactHit: false }
+        list := snippets
+    }
+    trimmed := Trim(text, " `t`r`n")
+    if (trimmed = "" || list.Length = 0)
+        return { text: text, count: 0, exactHit: false }
+
+    ; Pass 1: exact full-clip match (ignores case and trailing punctuation Whisper adds)
+    normFull := StrLower(Trim(RegExReplace(trimmed, "[.!?,;:]+$", "")))
+    inlineRules := []
+    for item in list {
+        if (!item.enabled)
+            continue
+        trig := Trim(item.trigger)
+        if (trig = "")
+            continue
+        if (StrLower(trig) = normFull)
+            return { text: item.replacement, count: 1, exactHit: true }
+        if (item.mode != "exact")
+            inlineRules.Push({ trig: trig, repl: item.replacement, len: StrLen(trig) })
+    }
+
+    if (inlineRules.Length = 0)
+        return { text: text, count: 0, exactHit: false }
+
+    ; Sort inline rules longest-trigger-first so "my work email" wins over "my email"
+    loop inlineRules.Length {
+        i := A_Index
+        if (i = 1)
+            continue
+        cur := inlineRules[i]
+        j := i - 1
+        while (j >= 1 && inlineRules[j].len < cur.len) {
+            inlineRules[j + 1] := inlineRules[j]
+            j--
+        }
+        inlineRules[j + 1] := cur
+    }
+
+    ; Pass 2: single-pass placeholder replacement (no recursive expansion or $1 backrefs)
+    out := text
+    holders := []
+    hitCount := 0
+    for rule in inlineRules {
+        pat := "i)(?<!\w)" EscapeRegexLiteral(rule.trig) "(?!\w)"
+        pos := 1
+        while RegExMatch(out, pat, &m, pos) {
+            holders.Push(rule.repl)
+            token := Chr(1) "SNIP_" holders.Length Chr(1)
+            out := SubStr(out, 1, m.Pos - 1) token SubStr(out, m.Pos + m.Len)
+            pos := m.Pos + StrLen(token)
+            hitCount++
+        }
+    }
+
+    if (hitCount > 0) {
+        for idx, val in holders
+            out := StrReplace(out, Chr(1) "SNIP_" idx Chr(1), val)
+    }
+
+    return { text: out, count: hitCount, exactHit: false }
+}
+
+OpenSnippetEditorGui(ownerGui, draftList, editIdx, onDone) {
+    global ThemedGuis, TextColors, Exempt
+    th := GetThemeColors()
+    localText := []
+    localExempt := []
+    TrackC(ctrl, colB) {
+        TextColors[ctrl.Hwnd] := colB
+        localText.Push(ctrl.Hwnd)
+    }
+    TrackE(ctrl) {
+        Exempt[ctrl.Hwnd] := true
+        localExempt.Push(ctrl.Hwnd)
+    }
+
+    isNew := (editIdx < 1 || editIdx > draftList.Length)
+    initTrig := isNew ? "" : draftList[editIdx].trigger
+    initRepl := isNew ? "" : draftList[editIdx].replacement
+    initMode := isNew ? "inline" : draftList[editIdx].mode
+    initEn := isNew ? 1 : (draftList[editIdx].enabled ? 1 : 0)
+
+    dlg := Gui("-MaximizeBox -MinimizeBox +Owner" ownerGui.Hwnd, isNew ? "New Voice Snippet" : "Edit Voice Snippet")
+    dlg.SetFont("s9 bold", "Segoe UI")
+    dlg.Add("Text", "x20 y16 w420", "Trigger phrase (spoken)")
+    dlg.SetFont("s10 norm", "Segoe UI")
+    edTrig := dlg.Add("Edit", "x20 y38 w420 h26", initTrig)
+    try DllCall("user32\SendMessageW", "ptr", edTrig.Hwnd, "uint", 0x1501, "ptr", 1, "str", "e.g. my calendar")
+
+    dlg.SetFont("s8 norm", "Segoe UI")
+    lblErr := dlg.Add("Text", "x20 y66 w420 h16", "")
+    TrackC(lblErr, th.errB)
+
+    dlg.SetFont("s9 bold", "Segoe UI")
+    dlg.Add("Text", "x20 y86 w420", "Replacement text")
+    dlg.SetFont("s9 norm", "Segoe UI")
+    edRepl := dlg.Add("Edit", "x20 y108 w420 h108 Multi WantReturn VScroll", initRepl)
+
+    lblMode := dlg.Add("Text", "x20 y228 w48 h22 +0x200", "Match:")
+    TrackC(lblMode, th.dimB)
+    rAny := dlg.Add("Radio", "x72 y228 w92 h22 Checked" (initMode != "exact" ? "1" : "0"), "Anywhere")
+    rExact := dlg.Add("Radio", "x168 y228 w124 h22 Checked" (initMode = "exact" ? "1" : "0"), "Exact clip only")
+    cbEn := dlg.Add("CheckBox", "x356 y228 w84 h22 Checked" (initEn ? "1" : "0"), "Enabled")
+
+    prevLine := dlg.Add("Text", "x20 y260 w420 h1 Background" th.line)
+    TrackE(prevLine)
+    dlg.SetFont("s8 norm", "Segoe UI")
+    lblPrevHdr := dlg.Add("Text", "x20 y268 w420", "Preview")
+    TrackC(lblPrevHdr, th.dimB)
+    dlg.SetFont("s9 norm", "Segoe UI")
+    lblPrev := dlg.Add("Text", "x20 y286 w420 h36", "")
+    TrackC(lblPrev, th.fgB)
+
+    fLine := dlg.Add("Text", "x20 y332 w420 h1 Background" th.line)
+    TrackE(fLine)
+
+    btnDel := dlg.Add("Text", "x20 y346 w86 h32 Center +0x200 +0x100 +Border Background" th.tabBg, "Delete")
+    btnDel.SetFont("s9 c" th.err)
+    TrackE(btnDel)
+    btnDel.Visible := !isNew
+
+    btnCancel := dlg.Add("Text", "x238 y346 w90 h32 Center +0x200 +0x100 +Border Background" th.tabBg, "Cancel")
+    btnCancel.SetFont("s9 c" th.tabFg)
+    TrackE(btnCancel)
+
+    btnSave := dlg.Add("Text", "x336 y346 w104 h32 Center +0x200 +0x100 Background" th.accent, "Save Snippet")
+    btnSave.SetFont("s9 c" th.accentText " bold")
+    TrackE(btnSave)
+
+    UpdatePrev(*) {
+        t := Trim(edTrig.Value)
+        if (t = "")
+            t := "my phrase"
+        r := StrReplace(StrReplace(edRepl.Value, "`r`n", " ↵ "), "`n", " ↵ ")
+        if (r = "")
+            r := "(replacement)"
+        if (StrLen(r) > 78)
+            r := SubStr(r, 1, 77) "…"
+        lblPrev.Value := rExact.Value
+            ? '"' t '"  ->  ' r
+            : '"...said ' t ' here..."  ->  "...said ' r ' here..."'
+        lblErr.Value := ""
+    }
+
+    closed := false
+    CloseDlg(result := 0, *) {
+        if (closed)
+            return
+        closed := true
+        hw := dlg.Hwnd
+        if ThemedGuis.Has(hw)
+            ThemedGuis.Delete(hw)
+        for h in localText
+            if TextColors.Has(h)
+                TextColors.Delete(h)
+        for h in localExempt
+            if Exempt.Has(h)
+                Exempt.Delete(h)
+        try ownerGui.Opt("-Disabled")
+        try dlg.Destroy()
+        try WinActivate("ahk_id " ownerGui.Hwnd)
+        if (result && HasMethod(onDone, "Call"))
+            onDone.Call(result)
+    }
+
+    SaveClick(*) {
+        trig := Trim(edTrig.Value)
+        repl := edRepl.Value
+        if (trig = "") {
+            lblErr.Value := "Trigger phrase cannot be empty."
+            edTrig.Focus()
+            return
+        }
+        if (Trim(repl) = "") {
+            lblErr.Value := "Replacement text cannot be empty."
+            edRepl.Focus()
+            return
+        }
+        lowTrig := StrLower(trig)
+        for i, item in draftList {
+            if (i != editIdx && StrLower(Trim(item.trigger)) = lowTrig) {
+                lblErr.Value := 'Trigger "' trig '" already exists.'
+                edTrig.Focus()
+                return
+            }
+        }
+        mode := rExact.Value ? "exact" : "inline"
+        item := { enabled: cbEn.Value ? 1 : 0, mode: mode, trigger: trig, replacement: repl }
+        if (isNew) {
+            draftList.Push(item)
+            CloseDlg({ action: "save", idx: draftList.Length })
+        } else {
+            draftList[editIdx] := item
+            CloseDlg({ action: "save", idx: editIdx })
+        }
+    }
+
+    DelClick(*) {
+        if (isNew)
+            return
+        draftList.RemoveAt(editIdx)
+        CloseDlg({ action: "delete", idx: editIdx })
+    }
+
+    edTrig.OnEvent("Change", UpdatePrev)
+    edRepl.OnEvent("Change", UpdatePrev)
+    rAny.OnEvent("Click", UpdatePrev)
+    rExact.OnEvent("Click", UpdatePrev)
+    btnSave.OnEvent("Click", SaveClick)
+    btnDel.OnEvent("Click", DelClick)
+    btnCancel.OnEvent("Click", (*) => CloseDlg(0))
+    dlg.OnEvent("Close", (*) => CloseDlg(0))
+    dlg.OnEvent("Escape", (*) => CloseDlg(0))
+
+    UpdatePrev()
+    SetWinIcon(dlg)
+    ApplyGuiTheme(dlg, th)
+    try ownerGui.Opt("+Disabled")
+    ownerGui.GetPos(&ox, &oy, &ow, &oh)
+    dx := ox + Round((ow - 460) / 2)
+    dy := oy + Round((oh - 392) / 2)
+    dlg.Show("x" dx " y" dy " w460 h392")
+    edTrig.Focus()
+}
+
 IsDarkTheme() {
     try return RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") = 0
     return true
@@ -1848,6 +2171,9 @@ ApplyGuiTheme(g, th) {
             case "Edit", "DDL", "DropDownList", "ComboBox", "Hotkey", "ListBox":
                 try DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", "DarkMode_CFD", "ptr", 0)
             case "Button":
+                try DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", "DarkMode_Explorer", "ptr", 0)
+            case "ListView":
+                try c.Opt("+Background" th.ctl " c" th.fg)
                 try DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", "DarkMode_Explorer", "ptr", 0)
             case "CheckBox", "Radio":
                 try DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "str", "", "str", "")
@@ -1975,9 +2301,9 @@ SetWinIcon(g) {
     }
 }
 
-OpenSettingsGui(*) {
+OpenSettingsGui(initialTab := 1, *) {
     static opening := false
-    global settingsGui, cfg, envPath, hotkeyLabel, TextColors, Exempt, ThemedGuis
+    global settingsGui, cfg, envPath, hotkeyLabel, TextColors, Exempt, ThemedGuis, snippets
     if (opening)
         return
     if (IsObject(settingsGui) && DllCall("IsWindow", "ptr", settingsGui.Hwnd)) {
@@ -2027,8 +2353,8 @@ OpenSettingsGui(*) {
     g.SetFont("s10", "Segoe UI")
 
     ; ---- Block Tab Strip (Contextool style) ----
-    tabNames := ["General", "Models", "Audio && Wake", "Local Whisper"]
-    tabW := 142
+    tabNames := ["General", "Models", "Audio && Wake", "Local Whisper", "Snippets"]
+    tabW := 112
     gap := 4
     labels := []
     tx := 20
@@ -2177,6 +2503,7 @@ OpenSettingsGui(*) {
             isSel := (accentChoices[j] = chosenAccent)
             rng.Opt("+Background" (isSel ? "FFFFFF" : th.line))
             rng.Redraw()
+            swatchDots[j].Redraw()
         }
         for j, lb in labels {
             if (j = activeTabIdx) {
@@ -2191,6 +2518,11 @@ OpenSettingsGui(*) {
         btnSave.Opt("+Background" th.accent)
         btnSave.SetFont("c" th.accentText " bold")
         btnSave.Redraw()
+        if (IsSet(btnNewSnip)) {
+            btnNewSnip.Opt("+Background" th.accent)
+            btnNewSnip.SetFont("s9 c" th.accentText " bold")
+            btnNewSnip.Redraw()
+        }
         infoAccentFg := th.dark ? th.accent : "166534"
         for ib in infoBtns {
             ib.SetFont("s8 bold c" infoAccentFg)
@@ -2205,17 +2537,16 @@ OpenSettingsGui(*) {
     sx := 22
     sy := 516
     for i, hex in accentChoices {
-        ring := g.Add("Text", "x" sx " y" sy " w36 h36 +0x100 Background" (hex = chosenAccent ? "FFFFFF" : th.line), "")
-        TrackExempt(ring)
-        WinSetRegion("0-0 w36 h36 E", ring.Hwnd)
-        swatchRings.Push(ring)
-
-        dot := g.Add("Text", "x" (sx + 4) " y" (sy + 4) " w28 h28 +0x100 Background" hex, "")
+        dot := g.Add("Text", "x" (sx + 4) " y" (sy + 4) " w28 h28 +0x100 +0x04000000 Background" hex, "")
         TrackExempt(dot)
-        WinSetRegion("0-0 w28 h28 E", dot.Hwnd)
+
+        ring := g.Add("Text", "x" sx " y" sy " w36 h36 +0x100 +0x04000000 Background" (hex = chosenAccent ? "FFFFFF" : th.line), "")
+        TrackExempt(ring)
+
         dot.OnEvent("Click", SelectAccent.Bind(hex))
         ring.OnEvent("Click", SelectAccent.Bind(hex))
         swatchDots.Push(dot)
+        swatchRings.Push(ring)
         sx += 46
     }
     groups.Push(GrabNewControls(g, seen))
@@ -2486,6 +2817,195 @@ OpenSettingsGui(*) {
     localUiRefreshCb := RefreshLocalUi
     groups.Push(GrabNewControls(g, seen))
 
+    ; ==================== TAB 5: SNIPPETS ====================
+    draftSnippets := CloneSnippets(snippets)
+    lvRowToDraft := []
+    rebuildingLv := false
+
+    cbSnipEn := g.Add("CheckBox", "x20 y128 w196 h24 Checked" (cfg.snippetsEnabled ? "1" : "0"), "Enable Voice Snippets")
+    cbSnipEn.SetFont("s10 bold")
+    infoSnip := g.Add("Text", "x220 y130 w18 h18 Center +0x200 +0x100 +Border Background" th.tabBg, "i")
+    TrackInfoBtn(infoSnip)
+    infoSnip.OnEvent("Click", (*) => ShowInfoPopup("Voice Snippets", "Say a trigger phrase to auto-expand it locally right after transcription (no extra API calls).`n`nMatch modes:`n• Anywhere — replaces trigger inside any sentence.`n• Exact clip only — replaces only when the entire clip matches the trigger.`n`nWhen any snippet matches, AI cleanup is skipped so URLs, emails, and signatures stay verbatim."))
+
+    lblSnipCount := g.Add("Text", "x470 y131 w130 h20 Right", "")
+    TrackColor(lblSnipCount, th.dimB)
+
+    edSnipFilter := g.Add("Edit", "x20 y162 w444 h26", "")
+    try DllCall("user32\SendMessageW", "ptr", edSnipFilter.Hwnd, "uint", 0x1501, "ptr", 1, "str", "Filter snippets...")
+
+    btnNewSnip := g.Add("Text", "x474 y161 w126 h28 Center +0x200 +0x100 Background" th.accent, "+ New Snippet")
+    btnNewSnip.SetFont("s9 c" th.accentText " bold")
+    TrackExempt(btnNewSnip)
+
+    ; Custom themed header bar (avoids Windows SysHeader32 black-text bug in dark mode)
+    g.SetFont("s9 bold", "Segoe UI")
+    for col in [
+        { x: 20,  w: 44,  opts: "Center", txt: "On" },
+        { x: 64,  w: 166, opts: "",       txt: "  Trigger" },
+        { x: 230, w: 312, opts: "",       txt: "  Replacement" },
+        { x: 542, w: 58,  opts: "Center", txt: "Mode" }
+    ] {
+        ht := g.Add("Text", "x" col.x " y198 w" col.w " h26 +0x200 Background" th.tabBg " " col.opts, col.txt)
+        ht.SetFont("s9 bold c" th.tabFg)
+        TrackExempt(ht)
+    }
+    hdrLine := g.Add("Text", "x20 y224 w580 h1 Background" th.line)
+    TrackExempt(hdrLine)
+
+    lvSnip := g.Add("ListView", "x20 y225 w580 h305 +Checked -Hdr -Multi -LV0x10", ["On", "Trigger", "Replacement", "Mode"])
+    lvSnip.ModifyCol(1, 40)
+    lvSnip.ModifyCol(2, 166)
+    lvSnip.ModifyCol(3, 312)
+    lvSnip.ModifyCol(4, 58)
+    lvSnip.SetFont("s9 norm", "Segoe UI")
+
+    g.SetFont("s8 norm", "Segoe UI")
+    lblSnipHintL := g.Add("Text", "x20 y540 w360", "Right-click row: Edit / Duplicate / Toggle / Delete")
+    TrackColor(lblSnipHintL, th.dimB)
+    lblSnipHintR := g.Add("Text", "x390 y540 w210 Right", "Double-click: Edit  ·  Del: Delete")
+    TrackColor(lblSnipHintR, th.dimB)
+    g.SetFont("s10 norm", "Segoe UI")
+
+    UpdateSnipCount() {
+        act := 0
+        for item in draftSnippets
+            if (item.enabled)
+                act++
+        lblSnipCount.Value := act "/" draftSnippets.Length " active"
+    }
+
+    RebuildSnipList(selectDraftIdx := 0) {
+        rebuildingLv := true
+        lvSnip.Opt("-Redraw")
+        lvSnip.Delete()
+        lvRowToDraft := []
+        q := StrLower(Trim(edSnipFilter.Value))
+        selRow := 0
+        for realIdx, item in draftSnippets {
+            if (q != "" && !InStr(StrLower(item.trigger), q) && !InStr(StrLower(item.replacement), q))
+                continue
+            prev := StrReplace(StrReplace(item.replacement, "`r`n", " ↵ "), "`n", " ↵ ")
+            if (StrLen(prev) > 64)
+                prev := SubStr(prev, 1, 63) "…"
+            modeTxt := (item.mode = "exact") ? "Exact" : "Any"
+            opts := item.enabled ? "Check" : ""
+            rowNum := lvSnip.Add(opts, "", item.trigger, prev, modeTxt)
+            lvRowToDraft.Push(realIdx)
+            if (realIdx = selectDraftIdx)
+                selRow := rowNum
+        }
+        if (selRow > 0)
+            lvSnip.Modify(selRow, "Select Focus Vis")
+        lvSnip.Opt("+Redraw")
+        rebuildingLv := false
+        UpdateSnipCount()
+    }
+
+    OpenSnipEditor(realIdx) {
+        OnEditorDone(res) {
+            if (!res)
+                return
+            if (res.action = "save")
+                RebuildSnipList(res.idx)
+            else if (res.action = "delete")
+                RebuildSnipList(Min(res.idx, draftSnippets.Length))
+        }
+        OpenSnippetEditorGui(g, draftSnippets, realIdx, OnEditorDone)
+    }
+
+    DeleteSnipRow(realIdx) {
+        if (realIdx < 1 || realIdx > draftSnippets.Length)
+            return
+        draftSnippets.RemoveAt(realIdx)
+        RebuildSnipList(Min(realIdx, draftSnippets.Length))
+    }
+
+    ToggleSnipRow(realIdx) {
+        if (realIdx < 1 || realIdx > draftSnippets.Length)
+            return
+        draftSnippets[realIdx].enabled := draftSnippets[realIdx].enabled ? 0 : 1
+        RebuildSnipList(realIdx)
+    }
+
+    DuplicateSnipRow(realIdx) {
+        if (realIdx < 1 || realIdx > draftSnippets.Length)
+            return
+        src := draftSnippets[realIdx]
+        baseTrig := Trim(src.trigger) " copy"
+        newTrig := baseTrig
+        n := 2
+        loop {
+            exists := false
+            for it in draftSnippets {
+                if (StrLower(Trim(it.trigger)) = StrLower(newTrig)) {
+                    exists := true
+                    break
+                }
+            }
+            if (!exists)
+                break
+            newTrig := baseTrig " " n
+            n++
+        }
+        draftSnippets.InsertAt(realIdx + 1, { enabled: src.enabled, mode: src.mode, trigger: newTrig, replacement: src.replacement })
+        RebuildSnipList(realIdx + 1)
+        OpenSnipEditor(realIdx + 1)
+    }
+
+    OnSnipItemCheck(lv, row, checked) {
+        if (rebuildingLv || row < 1 || row > lvRowToDraft.Length)
+            return
+        realIdx := lvRowToDraft[row]
+        draftSnippets[realIdx].enabled := checked ? 1 : 0
+        UpdateSnipCount()
+    }
+
+    OnSnipDoubleClick(lv, row) {
+        if (row < 1 || row > lvRowToDraft.Length)
+            return
+        OpenSnipEditor(lvRowToDraft[row])
+    }
+
+    OnSnipContextMenu(lv, row, isRightClick, x, y) {
+        m := Menu()
+        if (row >= 1 && row <= lvRowToDraft.Length) {
+            realIdx := lvRowToDraft[row]
+            isEn := draftSnippets[realIdx].enabled
+            m.Add("Edit Snippet", (*) => OpenSnipEditor(realIdx))
+            m.Add(isEn ? "Disable" : "Enable", (*) => ToggleSnipRow(realIdx))
+            m.Add("Duplicate", (*) => DuplicateSnipRow(realIdx))
+            m.Add()
+            m.Add("+ New Snippet", (*) => OpenSnipEditor(0))
+            m.Add()
+            m.Add("Delete", (*) => DeleteSnipRow(realIdx))
+        } else {
+            m.Add("+ New Snippet", (*) => OpenSnipEditor(0))
+        }
+        m.Show()
+    }
+
+    OnSnipKeyDown(wParam, lParam, msg, hwnd) {
+        if (activeTabIdx != 5 || hwnd != lvSnip.Hwnd)
+            return
+        if (wParam = 0x2E) { ; Delete
+            row := lvSnip.GetNext(0, "Focused")
+            if (row >= 1 && row <= lvRowToDraft.Length) {
+                DeleteSnipRow(lvRowToDraft[row])
+                return 0
+            }
+        }
+    }
+
+    edSnipFilter.OnEvent("Change", (*) => RebuildSnipList())
+    btnNewSnip.OnEvent("Click", (*) => OpenSnipEditor(0))
+    lvSnip.OnEvent("ItemCheck", OnSnipItemCheck)
+    lvSnip.OnEvent("DoubleClick", OnSnipDoubleClick)
+    lvSnip.OnEvent("ContextMenu", OnSnipContextMenu)
+    OnMessage(0x0100, OnSnipKeyDown)
+    RebuildSnipList()
+    groups.Push(GrabNewControls(g, seen))
+
     DeferredLocalStatsRefresh() {
         global localUiRefreshCb
         if (activeTabIdx != 4 || !HasMethod(localUiRefreshCb, "Call"))
@@ -2521,6 +3041,10 @@ OpenSettingsGui(*) {
             SetTimer(DeferredLocalStatsRefresh, 0)
             SetTimer(localUiTimer, 0)
         }
+        if (IsSet(btnIni))
+            btnIni.Value := (idx = 5) ? "Open snippets.txt" : "Open config.ini"
+        if (DllCall("IsWindow", "ptr", g.Hwnd))
+            DllCall("RedrawWindow", "ptr", g.Hwnd, "ptr", 0, "ptr", 0, "uint", 0x0185)
     }
     for i, lb in labels
         lb.OnEvent("Click", SelectTab.Bind(i))
@@ -2529,10 +3053,10 @@ OpenSettingsGui(*) {
     fline := g.Add("Text", "x20 y576 w580 h1 Background" th.line)
     TrackExempt(fline)
 
-    btnIni := g.Add("Text", "x20 y590 w118 h34 Center +0x200 +0x100 +Border Background" th.tabBg, "Open config.ini")
+    btnIni := g.Add("Text", "x20 y590 w124 h34 Center +0x200 +0x100 +Border Background" th.tabBg, "Open config.ini")
     btnIni.SetFont("s9 c" th.tabFg)
     TrackExempt(btnIni)
-    btnIni.OnEvent("Click", OpenConfig)
+    btnIni.OnEvent("Click", (*) => (activeTabIdx = 5 ? OpenSnippetsFile() : OpenConfig()))
 
     btnCancel := g.Add("Text", "x382 y590 w96 h34 Center +0x200 +0x100 +Border Background" th.tabBg, "Cancel")
     btnCancel.SetFont("s10 c" th.tabFg)
@@ -2546,6 +3070,7 @@ OpenSettingsGui(*) {
         global settingsGui, ThemedGuis, TextColors, Exempt, localUiTimer, localUiRefreshCb
         SetTimer(DeferredLocalStatsRefresh, 0)
         SetTimer(localUiTimer, 0)
+        OnMessage(0x0100, OnSnipKeyDown, 0)
         localUiRefreshCb := 0
         if IsObject(settingsGui) {
             hwnd := settingsGui.Hwnd
@@ -2565,7 +3090,7 @@ OpenSettingsGui(*) {
     }
 
     ApplyGui(*) {
-        global cfg, hotkeyLabel, overlay, groq
+        global cfg, hotkeyLabel, overlay, groq, snippetsPath
         ClearPendingTap()
         newHk := Trim(edHotkey.Value)
         if (newHk = "") {
@@ -2654,6 +3179,8 @@ OpenSettingsGui(*) {
         cfg.localServerExe := (newLocalExe != "" ? newLocalExe : "whisper\whisper-server.exe")
         cfg.localModelPath := (newLocalModel != "" ? newLocalModel : "whisper\models\ggml-large-v3-q5_0.bin")
         cfg.localTranslate := newLocalTr
+        cfg.snippetsEnabled := cbSnipEn.Value ? 1 : 0
+        snippets := CloneSnippets(draftSnippets)
 
         SaveSetting("General", "Hotkey", cfg.hotkey)
         SaveSetting("General", "AutoPaste", cfg.autoPaste ? "1" : "0")
@@ -2684,6 +3211,10 @@ OpenSettingsGui(*) {
         SaveSetting("STT", "LocalServerExe", cfg.localServerExe)
         SaveSetting("STT", "LocalModelPath", cfg.localModelPath)
         SaveSetting("STT", "LocalTranslate", cfg.localTranslate ? "1" : "0")
+        SaveSetting("Snippets", "Enabled", cfg.snippetsEnabled ? "1" : "0")
+        snipSaved := SaveSnippets(snippets)
+        if (!snipSaved)
+            MsgBox("Warning: Could not save snippets to:`n" snippetsPath "`n`nCheck file permissions or if another app locked it.", "Groq STT", "Icon!")
 
         hotkeyLabel := FormatHotkey(cfg.hotkey)
         overlay.hotkeyLabel := hotkeyLabel
@@ -2723,7 +3254,8 @@ OpenSettingsGui(*) {
     settingsGui := g
     SetWinIcon(g)
     ApplyGuiTheme(g, th)
-    SelectTab(1)
+    startTab := (IsNumber(initialTab) && initialTab >= 1 && initialTab <= tabNames.Length) ? initialTab : 1
+    SelectTab(startTab)
     g.Show("w620 h640 Center")
     } finally {
         opening := false

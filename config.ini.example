@@ -72,3 +72,8 @@ LocalServerExe=whisper\whisper-server.exe
 LocalModelPath=whisper\models\ggml-large-v3-q5_0.bin
 ; 1 = ask local whisper.cpp to translate non-English (e.g. Tamil) to English
 LocalTranslate=1
+
+[Snippets]
+; Enable local voice snippet / text replacement expansion (1 = on, 0 = off)
+; Manage rules in Settings -> Snippets (stored in tmp\snippets.txt)
+Enabled=1
